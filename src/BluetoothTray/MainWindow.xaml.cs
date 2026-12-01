@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using BluetoothTray.Models;
 using BluetoothTray.Services;
 using Forms = System.Windows.Forms;
@@ -16,6 +18,7 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly DispatcherTimer _refreshTimer;
     private bool _refreshInProgress;
+    private System.Drawing.Point? _popupAnchor;
 
     public MainWindow()
     {
@@ -27,13 +30,21 @@ public partial class MainWindow : Window
         _trayIcon = CreateTrayIcon();
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _refreshTimer.Tick += async (_, _) => await RefreshDevicesAsync();
-        Loaded += async (_, _) =>
+
+        // Create the native window without showing it, so Release builds start only
+        // in the tray. Hiding during Loaded could leave an empty window on screen.
+        new WindowInteropHelper(this).EnsureHandle();
+        Dispatcher.BeginInvoke(async () =>
         {
-#if !DEBUG
-            Hide();
-#endif
             await RefreshDevicesAsync();
             _refreshTimer.Start();
+        });
+        SizeChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                PlacePopup();
+            }
         };
         Closed += (_, _) => _trayIcon.Dispose();
     }
@@ -41,7 +52,7 @@ public partial class MainWindow : Window
     private Forms.NotifyIcon CreateTrayIcon()
     {
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Open Bluetooth", null, (_, _) => ShowPopup());
+        menu.Items.Add("Open Bluetooth", null, (_, _) => OpenPopup());
         menu.Items.Add("Refresh", null, async (_, _) => await RefreshDevicesAsync());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => Exit_Click(this, new RoutedEventArgs()));
@@ -57,7 +68,7 @@ public partial class MainWindow : Window
         {
             if (e.Button == Forms.MouseButtons.Left)
             {
-                ShowPopup();
+                TogglePopup();
             }
         };
         return icon;
@@ -149,7 +160,7 @@ public partial class MainWindow : Window
         System.Windows.Application.Current.Shutdown();
     }
 
-    private void ShowPopup()
+    private void TogglePopup()
     {
         if (IsVisible)
         {
@@ -157,19 +168,82 @@ public partial class MainWindow : Window
             return;
         }
 
-        var cursor = Forms.Cursor.Position;
-        var screen = Forms.Screen.FromPoint(cursor);
-        var workArea = screen.WorkingArea;
-        Left = Math.Clamp(cursor.X, workArea.Left, workArea.Right - Width);
-        Top = Math.Clamp(cursor.Y - ActualHeight, workArea.Top, workArea.Bottom - ActualHeight);
+        OpenPopup();
+    }
+
+    public void OpenPopup()
+    {
+        _popupAnchor = Forms.Cursor.Position;
+        PlacePopup();
         Show();
+        PlacePopup();
         Activate();
+    }
+
+    // WinForms cursor and screen values are physical pixels, while WPF Left/Top are
+    // scaled units. Positioning the native window in pixels avoids off-screen popups.
+    private void PlacePopup()
+    {
+        if (_popupAnchor is not { } anchor)
+        {
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero || !NativeMethods.GetWindowRect(handle, out var bounds))
+        {
+            return;
+        }
+
+        var location = TrayPopupPlacement.GetLocation(
+            anchor,
+            Forms.Screen.FromPoint(anchor).WorkingArea,
+            new System.Drawing.Size(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top));
+        NativeMethods.SetWindowPos(
+            handle,
+            IntPtr.Zero,
+            location.X,
+            location.Y,
+            0,
+            0,
+            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
     }
 
     private void ShowError(string message)
     {
         ErrorBanner.Text = message;
         ErrorBanner.Visibility = Visibility.Visible;
+    }
+
+    private static class NativeMethods
+    {
+        public const uint SwpNoSize = 0x0001;
+        public const uint SwpNoZOrder = 0x0004;
+        public const uint SwpNoActivate = 0x0010;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out Rect rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowPos(
+            IntPtr hWnd,
+            IntPtr hWndInsertAfter,
+            int x,
+            int y,
+            int width,
+            int height,
+            uint flags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Rect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
     }
 
     private sealed class DeviceRow : INotifyPropertyChanged
