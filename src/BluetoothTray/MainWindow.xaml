@@ -35,7 +35,8 @@
                 <Setter TargetName="Surface" Property="Background" Value="#D8DEE4" />
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Opacity" Value="0.55" />
+                <Setter Property="Foreground" Value="#656D76" />
+                <Setter Property="Cursor" Value="Arrow" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -60,7 +61,7 @@
         </Grid.ColumnDefinitions>
         <StackPanel>
           <TextBlock Text="Bluetooth" FontSize="17" FontWeight="SemiBold" Foreground="#1F2328" />
-          <TextBlock Text="Audio output" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
+          <TextBlock Text="Paired devices" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
         </StackPanel>
         <Button Grid.Column="1" Style="{StaticResource QuietButton}" Click="Refresh_Click"
                 ToolTip="Refresh devices" VerticalAlignment="Center">
@@ -92,7 +93,9 @@
                     <ColumnDefinition Width="Auto" />
                   </Grid.ColumnDefinitions>
                   <Button Style="{StaticResource QuietButton}" HorizontalContentAlignment="Stretch"
-                          Click="SelectDevice_Click" Tag="{Binding}" Padding="8,9">
+                          Click="SelectDevice_Click" Tag="{Binding}" Padding="8,9"
+                          IsEnabled="{Binding CanSelect}" ToolTip="{Binding ActionHint}"
+                          ToolTipService.ShowOnDisabled="True">
                     <Grid>
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -101,6 +104,17 @@
                       <StackPanel>
                         <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Status}" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0" />
+                        <TextBlock Text="{Binding ControlHint}" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding ControlHint}" Value="">
+                                  <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
                       </StackPanel>
                       <TextBlock Grid.Column="1" Text="Default" FontSize="10" Foreground="#0969DA"
                                  VerticalAlignment="Center" Margin="8,0,2,0">
@@ -124,7 +138,7 @@
                       <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
                         <Setter Property="Visibility" Value="Collapsed" />
                         <Style.Triggers>
-                          <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                          <DataTrigger Binding="{Binding CanDisconnect}" Value="True">
                             <Setter Property="Visibility" Value="Visible" />
                           </DataTrigger>
                         </Style.Triggers>
@@ -138,7 +152,7 @@
         </ItemsControl>
       </ScrollViewer>
 
-      <TextBlock Grid.Row="3" x:Name="EmptyMessage" Text="No paired Bluetooth audio devices found."
+      <TextBlock Grid.Row="3" x:Name="EmptyMessage" Text="No paired Bluetooth devices found."
                  Visibility="Collapsed" Foreground="{StaticResource MutedBrush}"
                  Margin="16,12,16,16" TextWrapping="Wrap" />
 

@@ -7,6 +7,7 @@ public sealed class WindowsAudioEndpointSource : IAudioEndpointSource, IBluetoot
 {
     internal const uint DeviceStateActive = 0x1;
     internal const uint DeviceStateNotPresent = 0x4;
+    internal const uint DeviceStateUnplugged = 0x8;
     private const uint DeviceStateAll = 0xF;
     private const int ClsctxAll = 0x17;
 
@@ -54,7 +55,8 @@ public sealed class WindowsAudioEndpointSource : IAudioEndpointSource, IBluetoot
                         id,
                         name ?? id,
                         state,
-                        string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase)));
+                        string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase),
+                        GetContainerId(device)));
                 }
                 finally
                 {
@@ -222,6 +224,33 @@ public sealed class WindowsAudioEndpointSource : IAudioEndpointSource, IBluetoot
                 return value.Type == 31
                     ? Marshal.PtrToStringUni(value.StringPointer)
                     : null;
+            }
+            finally
+            {
+                NativeMethods.PropVariantClear(ref value);
+            }
+        }
+        finally
+        {
+            Release(store);
+        }
+    }
+
+    private static Guid? GetContainerId(IMMDevice device)
+    {
+        Marshal.ThrowExceptionForHR(device.OpenPropertyStore(0, out var store));
+        try
+        {
+            var key = new PropertyKey
+            {
+                FormatId = new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"),
+                PropertyId = 2
+            };
+            Marshal.ThrowExceptionForHR(store.GetValue(ref key, out var value));
+            try
+            {
+                return value.Type == 72 && value.StringPointer != IntPtr.Zero
+                    ? Marshal.PtrToStructure<Guid>(value.StringPointer) : null;
             }
             finally
             {

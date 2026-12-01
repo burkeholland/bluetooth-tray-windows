@@ -55,11 +55,37 @@ public sealed class BluetoothAudioSelectionServiceTests
             controller.Calls);
     }
 
-    private static BluetoothAudioDevice Device(
+    [Fact]
+    public void NonAudioDeviceCannotCallAudioApisEvenIfItHasAnEndpoint()
+    {
+        var controller = new FakeController();
+        var service = new BluetoothAudioSelectionService(controller);
+        var mouse = Device(["endpoint"], connected: true) with { Kind = BluetoothDeviceKind.Mouse };
+
+        Assert.Throws<InvalidOperationException>(() => service.Select(mouse));
+        Assert.Throws<InvalidOperationException>(() => service.Disconnect(mouse));
+        Assert.Empty(controller.Calls);
+    }
+
+    [Fact]
+    public void BluetoothConnectionAloneDoesNotMeanAudioIsActive()
+    {
+        var controller = new FakeController();
+        var service = new BluetoothAudioSelectionService(controller);
+        var device = Device(["endpoint"], connected: true) with { IsAudioActive = false };
+
+        service.Select(device);
+
+        Assert.Equal(["connect:endpoint", "default:endpoint"], controller.Calls);
+        Assert.Throws<InvalidOperationException>(() => service.Disconnect(device));
+    }
+
+    private static BluetoothDevice Device(
         IReadOnlyList<string> endpointIds,
         bool connected,
         bool available = true) =>
-        new("device", "Headphones", endpointIds, connected, false, available);
+        new("device", "Headphones", endpointIds, connected, false, available,
+            BluetoothDeviceKind.Audio, connected);
 
     private sealed class FakeController : IBluetoothAudioController
     {

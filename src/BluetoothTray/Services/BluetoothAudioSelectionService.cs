@@ -11,9 +11,9 @@ public interface IBluetoothAudioController
 public sealed class BluetoothAudioSelectionService(
     IBluetoothAudioController controller)
 {
-    public void Select(BluetoothAudioDevice device)
+    public void Select(BluetoothDevice device)
     {
-        if (!device.IsAvailable)
+        if (!device.CanSelect)
         {
             throw new InvalidOperationException($"{device.Name} is unavailable.");
         }
@@ -25,7 +25,7 @@ public sealed class BluetoothAudioSelectionService(
                 $"{device.Name} does not currently have a Windows audio endpoint.");
         }
 
-        if (!device.IsConnected)
+        if (!device.IsAudioActive)
         {
             controller.RequestConnection(endpointId, connect: true);
         }
@@ -33,12 +33,12 @@ public sealed class BluetoothAudioSelectionService(
         controller.SetDefaultOutput(endpointId);
     }
 
-    public void Disconnect(BluetoothAudioDevice device)
+    public void Disconnect(BluetoothDevice device)
     {
-        if (device.EndpointIds.Count == 0)
+        if (!device.CanDisconnect)
         {
             throw new InvalidOperationException(
-                $"{device.Name} does not currently have a Windows audio endpoint.");
+                $"{device.Name} has no active, controllable Windows audio output.");
         }
 
         foreach (var endpointId in device.EndpointIds)
@@ -47,6 +47,6 @@ public sealed class BluetoothAudioSelectionService(
         }
     }
 
-    private static string? GetEndpointId(BluetoothAudioDevice device) =>
+    private static string? GetEndpointId(BluetoothDevice device) =>
         device.EndpointIds.FirstOrDefault();
 }

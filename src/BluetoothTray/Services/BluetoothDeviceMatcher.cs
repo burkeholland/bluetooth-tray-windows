@@ -4,23 +4,18 @@ namespace BluetoothTray.Services;
 
 public static class BluetoothDeviceMatcher
 {
-    private const uint AudioVideoMajorClass = 0x0400;
-    private const uint MajorClassMask = 0x1F00;
-
-    public static bool IsAudioDevice(PairedBluetoothDevice device) =>
-        (device.ClassOfDevice & MajorClassMask) == AudioVideoMajorClass;
-
-    public static bool IsBluetoothEndpoint(
-        string endpointId,
-        string endpointName,
+    public static PairedBluetoothDevice? FindPairedDevice(
+        AudioEndpoint endpoint,
         IReadOnlyCollection<PairedBluetoothDevice> pairedDevices)
     {
-        if (endpointId.Contains("BTH", StringComparison.OrdinalIgnoreCase))
+        if (endpoint.ContainerId is { } containerId && containerId != Guid.Empty)
         {
-            return true;
+            return pairedDevices.FirstOrDefault(device =>
+                device.ContainerId == containerId &&
+                device.Kind is BluetoothDeviceKind.Audio or BluetoothDeviceKind.Other);
         }
 
-        return FindPairedDevice(endpointName, pairedDevices) is not null;
+        return FindPairedDevice(endpoint.Name, pairedDevices);
     }
 
     public static PairedBluetoothDevice? FindPairedDevice(
@@ -33,16 +28,24 @@ public static class BluetoothDeviceMatcher
             return null;
         }
 
-        return pairedDevices
-            .Where(IsAudioDevice)
+        var candidates = pairedDevices
+            .Where(device => device.Kind == BluetoothDeviceKind.Audio)
             .Select(device => (Device: device, Name: Normalize(device.Name)))
             .Where(candidate => candidate.Name.Length > 0 &&
                 (normalizedEndpoint == candidate.Name ||
                  normalizedEndpoint.Contains(candidate.Name, StringComparison.Ordinal) ||
                  candidate.Name.Contains(normalizedEndpoint, StringComparison.Ordinal)))
             .OrderByDescending(candidate => candidate.Name.Length)
-            .Select(candidate => candidate.Device)
-            .FirstOrDefault();
+            .ToArray();
+
+        // A name fallback cannot distinguish identically named headsets.
+        if (candidates.Length == 0 ||
+            (candidates.Length > 1 && candidates[0].Name.Length == candidates[1].Name.Length))
+        {
+            return null;
+        }
+
+        return candidates[0].Device;
     }
 
     public static string Normalize(string name)

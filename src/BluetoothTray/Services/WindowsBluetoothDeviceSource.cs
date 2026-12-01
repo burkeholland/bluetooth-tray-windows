@@ -1,130 +1,63 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using BluetoothTray.Models;
+using Windows.Devices.Bluetooth;
+using Windows.Devices.Enumeration;
+using NativeBluetoothDevice = Windows.Devices.Bluetooth.BluetoothDevice;
 
 namespace BluetoothTray.Services;
 
 public sealed class WindowsBluetoothDeviceSource : IPairedBluetoothDeviceSource
 {
-    public IReadOnlyList<PairedBluetoothDevice> GetPairedDevices()
+    private static readonly string[] Properties =
+    [
+        "System.Devices.Aep.ContainerId",
+        "System.Devices.Aep.DeviceAddress",
+        "System.Devices.Aep.IsConnected",
+        "System.Devices.Aep.Category",
+        "System.Devices.Aep.Bluetooth.Cod.Major",
+        "System.Devices.Aep.Bluetooth.Cod.Minor",
+        "System.Devices.Aep.Bluetooth.Le.Appearance.Category",
+        "System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory"
+    ];
+
+    public async Task<IReadOnlyList<PairedBluetoothDevice>> GetPairedDevicesAsync()
     {
-        var search = new BluetoothDeviceSearchParameters
+        // Enumeration reads cached pairing metadata; never open a Bluetooth/GATT
+        // device here, since opening one can initiate a connection.
+        var selector = $"({NativeBluetoothDevice.GetDeviceSelectorFromPairingState(true)}) OR " +
+            $"({BluetoothLEDevice.GetDeviceSelectorFromPairingState(true)})";
+        var devices = await DeviceInformation.FindAllAsync(
+            selector, Properties, DeviceInformationKind.AssociationEndpoint);
+
+        return devices.Where(device => device.Pairing.IsPaired).Select(device =>
         {
-            Size = (uint)Marshal.SizeOf<BluetoothDeviceSearchParameters>(),
-            ReturnAuthenticated = true,
-            ReturnRemembered = true,
-            ReturnConnected = true
-        };
-        var info = BluetoothDeviceInfo.Create();
-        var handle = NativeMethods.BluetoothFindFirstDevice(ref search, ref info);
-        if (handle == IntPtr.Zero)
-        {
-            var error = Marshal.GetLastWin32Error();
-            if (error is 0 or 259 or 1168)
+            var properties = device.Properties;
+            var containerId = Read<Guid>(properties, "System.Devices.Aep.ContainerId");
+            if (containerId == Guid.Empty)
             {
-                return [];
+                containerId = null;
             }
 
-            throw new Win32Exception(error, "Windows could not enumerate paired Bluetooth devices.");
-        }
+            var address = properties.GetValueOrDefault("System.Devices.Aep.DeviceAddress") as string;
+            var id = containerId?.ToString("D") ??
+                (string.IsNullOrWhiteSpace(address) ? device.Id : address);
+            var categories = properties.GetValueOrDefault("System.Devices.Aep.Category") as string[] ?? [];
+            var kind = BluetoothDeviceClassifier.GetKind(
+                categories,
+                Read<ushort>(properties, "System.Devices.Aep.Bluetooth.Cod.Major"),
+                Read<ushort>(properties, "System.Devices.Aep.Bluetooth.Cod.Minor"),
+                Read<ushort>(properties, "System.Devices.Aep.Bluetooth.Le.Appearance.Category"),
+                Read<ushort>(properties, "System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory"));
 
-        try
-        {
-            var devices = new List<PairedBluetoothDevice>();
-            while (true)
-            {
-                if (info.Authenticated || info.Remembered)
-                {
-                    devices.Add(new PairedBluetoothDevice(
-                        info.Address.ToString("X12"),
-                        info.Name.TrimEnd('\0'),
-                        info.ClassOfDevice));
-                }
-
-                info = BluetoothDeviceInfo.Create();
-                if (NativeMethods.BluetoothFindNextDevice(handle, ref info))
-                {
-                    continue;
-                }
-
-                var error = Marshal.GetLastWin32Error();
-                if (error is not 0 and not 259)
-                {
-                    throw new Win32Exception(error, "Windows stopped enumerating paired Bluetooth devices.");
-                }
-
-                break;
-            }
-
-            return devices;
-        }
-        finally
-        {
-            NativeMethods.BluetoothFindDeviceClose(handle);
-        }
+            return new PairedBluetoothDevice(
+                id,
+                string.IsNullOrWhiteSpace(device.Name) ? "Unnamed Bluetooth device" : device.Name,
+                kind,
+                Read<bool>(properties, "System.Devices.Aep.IsConnected"),
+                containerId);
+        }).ToArray();
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct BluetoothDeviceSearchParameters
-    {
-        public uint Size;
-        [MarshalAs(UnmanagedType.Bool)] public bool ReturnAuthenticated;
-        [MarshalAs(UnmanagedType.Bool)] public bool ReturnRemembered;
-        [MarshalAs(UnmanagedType.Bool)] public bool ReturnUnknown;
-        [MarshalAs(UnmanagedType.Bool)] public bool ReturnConnected;
-        [MarshalAs(UnmanagedType.Bool)] public bool IssueInquiry;
-        public byte TimeoutMultiplier;
-        public IntPtr Radio;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct BluetoothDeviceInfo
-    {
-        public uint Size;
-        public ulong Address;
-        public uint ClassOfDevice;
-        [MarshalAs(UnmanagedType.Bool)] public bool Connected;
-        [MarshalAs(UnmanagedType.Bool)] public bool Remembered;
-        [MarshalAs(UnmanagedType.Bool)] public bool Authenticated;
-        private NativeSystemTime LastSeen;
-        private NativeSystemTime LastUsed;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)] public string Name;
-
-        public static BluetoothDeviceInfo Create() => new()
-        {
-            Size = (uint)Marshal.SizeOf<BluetoothDeviceInfo>(),
-            Name = string.Empty
-        };
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeSystemTime
-    {
-        public ushort Year;
-        public ushort Month;
-        public ushort DayOfWeek;
-        public ushort Day;
-        public ushort Hour;
-        public ushort Minute;
-        public ushort Second;
-        public ushort Milliseconds;
-    }
-
-    private static class NativeMethods
-    {
-        [DllImport("bthprops.cpl", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern IntPtr BluetoothFindFirstDevice(
-            ref BluetoothDeviceSearchParameters searchParameters,
-            ref BluetoothDeviceInfo deviceInfo);
-
-        [DllImport("bthprops.cpl", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool BluetoothFindNextDevice(
-            IntPtr deviceFind,
-            ref BluetoothDeviceInfo deviceInfo);
-
-        [DllImport("bthprops.cpl", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool BluetoothFindDeviceClose(IntPtr deviceFind);
-    }
+    private static T? Read<T>(IReadOnlyDictionary<string, object> properties, string key)
+        where T : struct =>
+        properties.TryGetValue(key, out var value) && value is T typed ? typed : null;
 }

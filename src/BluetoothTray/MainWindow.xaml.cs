@@ -13,7 +13,7 @@ namespace BluetoothTray;
 
 public partial class MainWindow : Window
 {
-    private readonly BluetoothAudioDeviceCatalog _catalog;
+    private readonly BluetoothDeviceCatalog _catalog;
     private readonly BluetoothAudioSelectionService _selection;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly DispatcherTimer _refreshTimer;
@@ -25,7 +25,7 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         var audio = new WindowsAudioEndpointSource();
-        _catalog = new BluetoothAudioDeviceCatalog(audio, new WindowsBluetoothDeviceSource());
+        _catalog = new BluetoothDeviceCatalog(audio, new WindowsBluetoothDeviceSource());
         _selection = new BluetoothAudioSelectionService(audio);
         _trayIcon = CreateTrayIcon();
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -84,7 +84,7 @@ public partial class MainWindow : Window
         _refreshInProgress = true;
         try
         {
-            var devices = await Task.Run(_catalog.GetDevices);
+            var devices = await Task.Run(_catalog.GetDevicesAsync);
             DeviceList.ItemsSource = devices.Select(device => new DeviceRow(device)).ToArray();
             EmptyMessage.Visibility = devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             ErrorBanner.Visibility = Visibility.Collapsed;
@@ -130,8 +130,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowError($"{row.Name}: {exception.Message}");
             await RefreshDevicesAsync();
+            ShowError($"{row.Name}: {exception.Message}");
         }
     }
 
@@ -147,7 +147,7 @@ public partial class MainWindow : Window
     private void About_Click(object sender, RoutedEventArgs e)
     {
         System.Windows.MessageBox.Show(
-            "Bluetooth Tray\nQuick access to paired Bluetooth audio devices.",
+            "Bluetooth Tray\nPaired Bluetooth devices and quick audio switching.",
             "About Bluetooth Tray",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
@@ -250,20 +250,27 @@ public partial class MainWindow : Window
     {
         private string _status;
 
-        public DeviceRow(BluetoothAudioDevice device)
+        public DeviceRow(BluetoothDevice device)
         {
             Device = device;
             Name = device.Name;
-            IsConnected = device.IsConnected;
             IsDefaultOutput = device.IsDefaultOutput;
-            _status = device.IsConnected ? "Connected" :
-                device.IsAvailable ? "Disconnected" : "Unavailable";
+            CanSelect = device.CanSelect;
+            CanDisconnect = device.CanDisconnect;
+            _status = $"{device.TypeLabel} - {device.ConnectionStatus}";
+            ControlHint = device.CanSelect ? string.Empty :
+                device.Kind == BluetoothDeviceKind.Audio ? "No usable audio output" : "Status only";
+            ActionHint = device.CanSelect ? "Connect audio and set as output" :
+                "Manage this device in Windows Bluetooth settings.";
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
-        public BluetoothAudioDevice Device { get; }
+        public BluetoothDevice Device { get; }
         public string Name { get; }
-        public bool IsConnected { get; }
+        public bool CanSelect { get; }
+        public bool CanDisconnect { get; }
+        public string ControlHint { get; }
+        public string ActionHint { get; }
         public bool IsDefaultOutput { get; }
 
         public string Status

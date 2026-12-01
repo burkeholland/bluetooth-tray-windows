@@ -6,16 +6,9 @@ namespace BluetoothTray.Tests;
 public sealed class BluetoothDeviceMatcherTests
 {
     [Fact]
-    public void IsAudioDevice_UsesBluetoothMajorClass()
-    {
-        Assert.True(BluetoothDeviceMatcher.IsAudioDevice(Device("Headphones", 0x0404)));
-        Assert.False(BluetoothDeviceMatcher.IsAudioDevice(Device("Keyboard", 0x0500)));
-    }
-
-    [Fact]
     public void MatchesEndpointNameToPairedNameAfterRemovingWindowsProfileText()
     {
-        var paired = Device("Studio Pair", 0x0404);
+        var paired = Device("Studio Pair", BluetoothDeviceKind.Audio);
 
         var match = BluetoothDeviceMatcher.FindPairedDevice(
             "Headphones (Studio Pair Stereo)",
@@ -27,9 +20,9 @@ public sealed class BluetoothDeviceMatcherTests
     [Fact]
     public void PrefersLongestPairedNameAndIgnoresNonAudioDevices()
     {
-        var generic = Device("Sound", 0x0400);
-        var specific = Device("Sound Bar", 0x0400);
-        var keyboard = Device("Sound Bar", 0x0500);
+        var generic = Device("Sound", BluetoothDeviceKind.Audio);
+        var specific = Device("Sound Bar", BluetoothDeviceKind.Audio);
+        var keyboard = Device("Sound Bar", BluetoothDeviceKind.Keyboard);
 
         var match = BluetoothDeviceMatcher.FindPairedDevice(
             "Speakers (Sound Bar Stereo)",
@@ -39,18 +32,14 @@ public sealed class BluetoothDeviceMatcherTests
     }
 
     [Fact]
-    public void RecognizesBluetoothEndpointIdWithoutNameMatch()
+    public void DoesNotGuessBetweenIdenticallyNamedAudioDevices()
     {
-        Assert.True(BluetoothDeviceMatcher.IsBluetoothEndpoint(
-            @"BTHENUM\DEV_001122334455",
-            "Headphones",
-            []));
-        Assert.False(BluetoothDeviceMatcher.IsBluetoothEndpoint(
-            @"USB\VID_1234",
-            "Headphones",
-            []));
+        Assert.Null(BluetoothDeviceMatcher.FindPairedDevice("Headphones (Studio Pair)", [
+            Device("Studio Pair", BluetoothDeviceKind.Audio),
+            Device("Studio Pair", BluetoothDeviceKind.Audio)
+        ]));
     }
 
-    private static PairedBluetoothDevice Device(string name, uint classOfDevice) =>
-        new(Guid.NewGuid().ToString("N"), name, classOfDevice);
+    private static PairedBluetoothDevice Device(string name, BluetoothDeviceKind kind) =>
+        new(Guid.NewGuid().ToString("N"), name, kind);
 }
